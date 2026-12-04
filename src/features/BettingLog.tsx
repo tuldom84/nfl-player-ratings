@@ -131,12 +131,12 @@ export default function BettingLog({ predictions }: { predictions: GamePredictio
     activeSeason?.weeks.find((item) => item.week === week) || activeSeason?.weeks[0]
 
   return (
-    <section className="mt-8 rounded-xl border border-slate-800 bg-slate-900/50 p-3">
-      <h2 className="text-lg font-semibold">Betting log</h2>
+    <section className="mb-6 rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+      <h2 className="text-lg font-semibold">Weekly betting history</h2>
       <p className="text-[11px] text-slate-500 mt-1 mb-3">
-        Every Tuesday forecast, by week. Spread, total, and straight-up picks use each predicted
-        score rounded to the nearest point (20.5–23.2 plays as 21–23). A push we called counts
-        as a win. Any other push is a draw.
+        Saved forecasts by week (ATS · O/U · straight up). Scores are rounded to the nearest
+        point for grading (20.5–23.2 → 21–23). A push we called counts as a win; any other push
+        is a draw. Open a week below for game-by-game results.
       </p>
 
       <h3 className="text-[11px] uppercase tracking-wide text-slate-400 mb-2">All-time</h3>
