@@ -62,6 +62,13 @@ export default function Betting() {
         </p>
       </details>
 
+      {/* Weekly history first so it is not buried under this week's card list */}
+      <BettingLog predictions={data?.gamePredictions || []} />
+
+      <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide mt-8 mb-3">
+        Week {week} projections
+      </h2>
+
       {!games.length && (
         <p className="text-sm text-slate-500 text-center py-8">No games found for this week</p>
       )}
@@ -155,7 +162,6 @@ export default function Betting() {
         })}
       </ul>
 
-      <BettingLog predictions={data?.gamePredictions || []} />
     </div>
   )
 }
