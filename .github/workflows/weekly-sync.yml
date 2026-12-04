@@ -2,10 +2,17 @@ name: Weekly ESPN Data Sync
 
 on:
   schedule:
-    # Tuesday ~9:00 AM America/New_York (14:00 UTC)
-    - cron: '0 14 * * 2'
-    # Friday ~6:00 PM America/New_York EST (23:00 UTC) — refresh injuries for Sun/Mon games
-    - cron: '0 23 * * 5'
+    # GitHub cron is often delayed at :00 — run at :15 and add backups.
+    # Tuesday ~9:15 AM America/New_York (14:15 UTC EST / 13:15 UTC EDT)
+    - cron: '15 14 * * 2'
+    # Tuesday backup +1h if the first slot is delayed past usefulness
+    - cron: '15 15 * * 2'
+    # Wednesday morning catch-up if both Tuesday slots were missed
+    - cron: '15 14 * * 3'
+    # Friday ~6:15 PM America/New_York EST (23:15 UTC) — injuries for Sun/Mon
+    - cron: '15 23 * * 5'
+    # Saturday early backup for the Friday injury refresh
+    - cron: '15 0 * * 6'
   workflow_dispatch:
 
 # contents: write — commit public/data
@@ -13,6 +20,11 @@ on:
 permissions:
   contents: write
   actions: write
+
+# Avoid overlapping manual + scheduled runs
+concurrency:
+  group: weekly-espn-sync
+  cancel-in-progress: false
 
 jobs:
   sync:
