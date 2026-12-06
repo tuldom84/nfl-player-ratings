@@ -13,24 +13,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Patch PlayerDetail
+      - name: Patch files
         run: |
-          python3 - <<'PY'
+          python3 << 'PY'
           from pathlib import Path
-          p = Path('src/features/PlayerDetail.tsx')
-          t = p.read_text()
+
+          pd = Path('src/features/PlayerDetail.tsx')
+          t = pd.read_text()
           old = '<GameLogSection kind="player" athleteId={player.id} position={player.position} />'
           new = '<GameLogSection kind="player" athleteId={player.id} position={player.position} playerName={player.name} />'
           if old not in t:
-              raise SystemExit('PlayerDetail pattern missing')
-          p.write_text(t.replace(old, new, 1))
-          print('PlayerDetail ok')
-          PY
+              if 'playerName={player.name}' in t:
+                  print('PlayerDetail already patched')
+              else:
+                  raise SystemExit('PlayerDetail pattern missing')
+          else:
+              pd.write_text(t.replace(old, new, 1))
+              print('PlayerDetail ok')
 
-      - name: Patch GameLogSection
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
           path = Path('src/components/GameLogSection.tsx')
           gls = path.read_text()
 
@@ -48,58 +48,62 @@ jobs:
                   1,
               )
 
-          gls = gls.replace(
-              'setSelectedEventId(null)\n    setBoxScores({})',
-              'setSelectedEventId(null)\n    setShowFullBoxScore(false)\n    setBoxScores({})',
-              1,
-          )
+          if 'setShowFullBoxScore(false)' not in gls.split('setBoxScores({})')[0]:
+              gls = gls.replace(
+                  'setSelectedEventId(null)\n    setBoxScores({})',
+                  'setSelectedEventId(null)\n    setShowFullBoxScore(false)\n    setBoxScores({})',
+                  1,
+              )
 
-          gls = gls.replace(
-              'setSelectedEventId((selected) =>\n                                selected === r.eventId ? null : (r.eventId ?? null)\n                              )',
-              'setSelectedEventId((selected) => {\n                                const next = selected === r.eventId ? null : (r.eventId ?? null)\n                                setShowFullBoxScore(false)\n                                return next\n                              })',
-              1,
+          # Flexible replace of BoxScorePanel usage
+          import re
+          pattern = re.compile(
+              r'\{selectedEventId === r\.eventId && \(\s*<BoxScorePanel[\s\S]*?/>\s*\)\}',
+              re.M,
           )
-
-          old_panel = '''                    {selectedEventId === r.eventId && (
+          replacement = '''{selectedEventId === r.eventId && (
                       <BoxScorePanel
                         boxScore={boxScores[r.eventId]}
                         loading={loadingBoxScoreId === r.eventId}
                         error={boxScoreErrors[r.eventId]}
-                      />
-                    )}'''
-          new_panel = '''                    {selectedEventId === r.eventId && (
-                      <BoxScorePanel
-                        boxScore={boxScores[r.eventId]}
-                        loading={loadingBoxScoreId === r.eventId}
-                        error={boxScoreErrors[r.eventId]}
-                        focusPlayer={
-                          props.kind === 'player'
-                            ? { athleteId: props.athleteId, name: props.playerName }
-                            : undefined
-                        }
+                        playerName={props.kind === 'player' ? props.playerName : undefined}
                         showFull={props.kind === 'dst' ? true : showFullBoxScore}
                         onToggleFull={() => setShowFullBoxScore((v) => !v)}
                       />
                     )}'''
-          if old_panel not in gls:
-              raise SystemExit('BoxScorePanel usage missing')
-          gls = gls.replace(old_panel, new_panel, 1)
+          if not pattern.search(gls):
+              raise SystemExit('BoxScorePanel usage pattern missing')
+          gls = pattern.sub(replacement, gls, count=1)
+
+          # Also reset showFull when selecting opponent
+          gls = gls.replace(
+              '''setSelectedEventId((selected) =>
+                                selected === r.eventId ? null : (r.eventId ?? null)
+                              )''',
+              '''setSelectedEventId((selected) => {
+                                const next = selected === r.eventId ? null : (r.eventId ?? null)
+                                setShowFullBoxScore(false)
+                                return next
+                              })''',
+              1,
+          )
 
           start = gls.find('type BoxScorePanelProps')
+          if start < 0:
+              start = gls.find('function BoxScorePanel')
           end = gls.find('type Props =')
           if start < 0 or end < 0:
-              raise SystemExit('BoxScorePanel bounds missing')
+              raise SystemExit(f'bounds missing start={start} end={end}')
 
-          panel = Path('scripts/_box_score_panel.tsx.txt')
-          if not panel.exists():
-              raise SystemExit('missing panel fragment')
-          gls = gls[:start] + panel.read_text() + gls[end:]
+          panel = Path('scripts/_box_score_panel.tsx.txt').read_text()
+          gls = gls[:start] + panel + gls[end:]
 
           gls = gls.replace(
               ": '. Loaded on demand from ESPN.'",
               ": '. Tap a week for this player line. Full Box Score expands the complete game.'",
               1,
           )
+
           path.write_text(gls)
           print('GameLogSection ok', path.stat().st_size)
           PY
@@ -112,8 +116,16 @@ jobs:
             execSync('git config user.name "github-actions[bot]"')
             execSync('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"')
             execSync('git add src/components/GameLogSection.tsx src/features/PlayerDetail.tsx')
-            try { execSync('git rm -f .github/workflows/player-line-ux.yml scripts/_box_score_panel.tsx.txt scripts/apply_player_line_ux.py .github/workflows/run-apply-player-line.yml .github/workflows/patch-player-line-ux.yml') } catch (e) {}
-            execSync('git commit -m "Game log: player line on click; Full Box Score expands full game"')
+            for (const f of [
+              '.github/workflows/player-line-ux.yml',
+              '.github/workflows/player-line-by-name.yml',
+              '.github/workflows/run-apply-player-line.yml',
+              'scripts/_box_score_panel.tsx.txt',
+              'scripts/apply_player_line_ux.py',
+            ]) {
+              try { execSync(`git rm -f ${f}`) } catch (e) {}
+            }
+            execSync('git commit -m "Game log: filter box score to player name; Full Box Score opt-in"')
             execSync('git push origin HEAD:main')
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,
