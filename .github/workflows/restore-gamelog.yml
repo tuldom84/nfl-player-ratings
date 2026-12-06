@@ -1,0 +1,51 @@
+name: Restore gameLog.ts
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - name: Restore and patch gameLog.ts
+        run: |
+          set -e
+          git show '2fb75d4ce1f1695dc44dbd7eada7b26a27ba436c^:src/lib/gameLog.ts' > src/lib/gameLog.ts
+          python3 << 'PY'
+          from pathlib import Path
+          gl = Path('src/lib/gameLog.ts').read_text()
+          assert 'PLACEHOLDER' not in gl
+          assert 'fetchGameBoxScore' in gl
+          gl = gl.replace(
+              'athlete?: { displayName?: string; fullName?: string }',
+              'athlete?: { id?: string | number; displayName?: string; fullName?: string }',
+              1,
+          )
+          gl = gl.replace(
+              'players: Array<{ name: string; stats: string[] }>',
+              'players: Array<{ name: string; athleteId?: string; stats: string[] }>',
+              1,
+          )
+          old = """        players: (section.athletes || []).map((player) => ({\n          name: player.athlete?.displayName || player.athlete?.fullName || 'Player',\n          stats: player.stats || [],\n        })),"""
+          new = """        players: (section.athletes || []).map((player) => ({\n          name: player.athlete?.displayName || player.athlete?.fullName || 'Player',\n          athleteId:\n            player.athlete?.id != null ? String(player.athlete.id) : undefined,\n          stats: player.stats || [],\n        })),"""
+          if old not in gl:
+              raise SystemExit('map pattern missing')
+          Path('src/lib/gameLog.ts').write_text(gl.replace(old, new, 1))
+          print('restored', Path('src/lib/gameLog.ts').stat().st_size)
+          PY
+      - name: Commit and cleanup
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execSync } = require('child_process')
+            execSync('git config user.name "github-actions[bot]"')
+            execSync('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"')
+            execSync('git add src/lib/gameLog.ts')
+            try { execSync('git rm -f .github/workflows/restore-gamelog.yml') } catch (e) {}
+            try { execSync('git rm -f .github/workflows/restore-and-patch-game-log.yml') } catch (e) {}
+            execSync('git commit -m "fix: restore gameLog.ts and add athleteId on box score rows"')
+            execSync('git push origin HEAD:main')
