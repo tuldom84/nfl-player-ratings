@@ -404,7 +404,7 @@ export default function PlayerDetail() {
         </div>
       )}
 
-      <GameLogSection kind="player" athleteId={player.id} position={player.position} />
+      <GameLogSection kind="player" athleteId={player.id} position={player.position} playerName={player.name} />
 
       <h2 className="text-lg font-semibold mb-2">Season stats</h2>
       <p className="text-[11px] text-slate-500 mb-3">

@@ -17,13 +17,37 @@ export type DstSeasonExtras = {
   twoPtReturns?: number
 }
 
+function namesMatch(boxName: string, focusName: string): boolean {
+  const a = boxName.trim().toLowerCase()
+  const b = focusName.trim().toLowerCase()
+  if (!a || !b) return false
+  if (a === b) return true
+  const aParts = a.replace(/[.'']/g, '').split(/\s+/).filter(Boolean)
+  const bParts = b.replace(/[.'']/g, '').split(/\s+/).filter(Boolean)
+  if (aParts.length && bParts.length && aParts[aParts.length - 1] === bParts[bParts.length - 1]) {
+    if (aParts.length === 1 || bParts.length === 1) return true
+    if (aParts[0][0] === bParts[0][0]) return true
+  }
+  return a.includes(b) || b.includes(a)
+}
+
 type BoxScorePanelProps = {
   boxScore?: GameBoxScore
   loading: boolean
   error?: string
+  playerName?: string
+  showFull: boolean
+  onToggleFull: () => void
 }
 
-function BoxScorePanel({ boxScore, loading, error }: BoxScorePanelProps) {
+function BoxScorePanel({
+  boxScore,
+  loading,
+  error,
+  playerName,
+  showFull,
+  onToggleFull,
+}: BoxScorePanelProps) {
   if (loading) {
     return <p className="px-3 py-4 text-sm text-slate-400 text-center">Loading box score…</p>
   }
@@ -32,75 +56,176 @@ function BoxScorePanel({ boxScore, loading, error }: BoxScorePanelProps) {
   }
   if (!boxScore) return null
 
+  const playerOnly = Boolean(playerName) && !showFull
+
+  const focusedSections = playerName
+    ? boxScore.playerGroups.flatMap((group) =>
+        group.sections
+          .map((section) => {
+            const players = section.players.filter((p) => namesMatch(p.name, playerName))
+            if (!players.length) return null
+            return {
+              teamName: group.teamName,
+              sectionName: section.name,
+              headers: section.headers,
+              players,
+            }
+          })
+          .filter((s): s is NonNullable<typeof s> => s != null)
+      )
+    : []
+
   return (
     <div className="col-span-3 border-t border-slate-800 bg-slate-950/50 px-3 py-3">
-      {boxScore.teams.length > 0 && (
-        <div className="grid grid-cols-2 gap-3">
-          {boxScore.teams.map((team, idx) => (
-            <section key={`${team.name}-${idx}`} className="min-w-0">
-              <h4 className="mb-2 text-xs font-semibold text-slate-200">{team.name}</h4>
-              <dl className="space-y-1">
-                {team.statistics.map((stat, statIdx) => (
-                  <div
-                    key={`${stat.name}-${statIdx}`}
-                    className="flex justify-between gap-2 text-[11px]"
-                  >
-                    <dt className="text-slate-500">{stat.name}</dt>
-                    <dd className="text-right tabular-nums text-slate-300">{stat.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
-        </div>
-      )}
-      {boxScore.playerGroups.map((group, groupIdx) => (
-        <section key={`${group.teamName}-${groupIdx}`} className="mt-4">
-          <h4 className="mb-2 text-xs font-semibold text-slate-200">{group.teamName}</h4>
-          {group.sections.map((section, sectionIdx) => (
-            <div key={`${section.name}-${sectionIdx}`} className="mb-3 last:mb-0">
-              <h5 className="mb-1 text-[10px] uppercase tracking-wide text-slate-500">
-                {section.name}
-              </h5>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-max text-[11px]">
-                  <thead>
-                    <tr className="text-slate-500">
-                      <th className="pr-3 text-left font-normal">Player</th>
-                      {section.headers.map((header, idx) => (
-                        <th key={`${header}-${idx}`} className="px-1 text-right font-normal">
-                          {header}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {section.players.map((player, playerIdx) => (
-                      <tr key={`${player.name}-${playerIdx}`} className="text-slate-300">
-                        <td className="pr-3 py-0.5">{player.name}</td>
-                        {player.stats.map((stat, idx) => (
-                          <td key={idx} className="px-1 py-0.5 text-right tabular-nums">
-                            {stat}
-                          </td>
+      {playerOnly ? (
+        <>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold text-slate-200">{playerName} · this game</h4>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onToggleFull()
+              }}
+              className="shrink-0 rounded-full border border-slate-700 px-2.5 py-1 text-[10px] font-medium text-emerald-400 active:bg-slate-800"
+            >
+              Full Box Score
+            </button>
+          </div>
+          {focusedSections.length === 0 ? (
+            <p className="text-center text-sm text-slate-500 py-2">
+              No line found for {playerName} in this box score
+            </p>
+          ) : (
+            focusedSections.map((section, idx) => (
+              <div key={`${section.teamName}-${section.sectionName}-${idx}`} className="mb-3 last:mb-0">
+                <h5 className="mb-1 text-[10px] uppercase tracking-wide text-slate-500">
+                  {section.sectionName}
+                  <span className="text-slate-600"> · {section.teamName}</span>
+                </h5>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-max text-[11px]">
+                    <thead>
+                      <tr className="text-slate-500">
+                        <th className="pr-3 text-left font-normal">Player</th>
+                        {section.headers.map((header, hIdx) => (
+                          <th key={`${header}-${hIdx}`} className="px-1 text-right font-normal">
+                            {header}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {section.players.map((player, playerIdx) => (
+                        <tr key={`${player.name}-${playerIdx}`} className="text-slate-200">
+                          <td className="pr-3 py-0.5 font-medium">{player.name}</td>
+                          {player.stats.map((stat, sIdx) => (
+                            <td key={sIdx} className="px-1 py-0.5 text-right tabular-nums">
+                              {stat}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+            ))
+          )}
+        </>
+      ) : (
+        <>
+          {playerName && (
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold text-slate-200">Full box score</h4>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleFull()
+                }}
+                className="shrink-0 rounded-full border border-slate-700 px-2.5 py-1 text-[10px] font-medium text-slate-300 active:bg-slate-800"
+              >
+                Player line only
+              </button>
             </div>
+          )}
+          {boxScore.teams.length > 0 && (
+            <div className="grid grid-cols-2 gap-3">
+              {boxScore.teams.map((team, idx) => (
+                <section key={`${team.name}-${idx}`} className="min-w-0">
+                  <h4 className="mb-2 text-xs font-semibold text-slate-200">{team.name}</h4>
+                  <dl className="space-y-1">
+                    {team.statistics.map((stat, statIdx) => (
+                      <div
+                        key={`${stat.name}-${statIdx}`}
+                        className="flex justify-between gap-2 text-[11px]"
+                      >
+                        <dt className="text-slate-500">{stat.name}</dt>
+                        <dd className="text-right tabular-nums text-slate-300">{stat.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ))}
+            </div>
+          )}
+          {boxScore.playerGroups.map((group, groupIdx) => (
+            <section key={`${group.teamName}-${groupIdx}`} className="mt-4">
+              <h4 className="mb-2 text-xs font-semibold text-slate-200">{group.teamName}</h4>
+              {group.sections.map((section, sectionIdx) => (
+                <div key={`${section.name}-${sectionIdx}`} className="mb-3 last:mb-0">
+                  <h5 className="mb-1 text-[10px] uppercase tracking-wide text-slate-500">
+                    {section.name}
+                  </h5>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-max text-[11px]">
+                      <thead>
+                        <tr className="text-slate-500">
+                          <th className="pr-3 text-left font-normal">Player</th>
+                          {section.headers.map((header, idx) => (
+                            <th key={`${header}-${idx}`} className="px-1 text-right font-normal">
+                              {header}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {section.players.map((player, playerIdx) => {
+                          const highlight =
+                            playerName != null && namesMatch(player.name, playerName)
+                          return (
+                            <tr
+                              key={`${player.name}-${playerIdx}`}
+                              className={highlight ? 'text-emerald-300' : 'text-slate-300'}
+                            >
+                              <td className="pr-3 py-0.5">{player.name}</td>
+                              {player.stats.map((stat, idx) => (
+                                <td key={idx} className="px-1 py-0.5 text-right tabular-nums">
+                                  {stat}
+                                </td>
+                              ))}
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </section>
           ))}
-        </section>
-      ))}
-      {boxScore.teams.length === 0 && boxScore.playerGroups.length === 0 && (
-        <p className="text-center text-sm text-slate-500">No box score details available</p>
+          {boxScore.teams.length === 0 && boxScore.playerGroups.length === 0 && (
+            <p className="text-center text-sm text-slate-500">No box score details available</p>
+          )}
+        </>
       )}
     </div>
   )
 }
 
 type Props =
-  | { kind: 'player'; athleteId: string; position: Position }
+  | { kind: 'player'; athleteId: string; position: Position; playerName?: string }
   | { kind: 'dst'; teamId: string; seasonExtras?: DstSeasonExtras }
 
 function scoreDstExtras(extras: DstSeasonExtras | undefined): number {
@@ -120,6 +245,7 @@ export function GameLogSection(props: Props) {
   const [error, setError] = useState<string | null>(null)
   const [rows, setRows] = useState<GameLogRow[] | null>(null)
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
+  const [showFullBoxScore, setShowFullBoxScore] = useState(false)
   const [boxScores, setBoxScores] = useState<Record<string, GameBoxScore>>({})
   const [loadingBoxScoreId, setLoadingBoxScoreId] = useState<string | null>(null)
   const [boxScoreErrors, setBoxScoreErrors] = useState<Record<string, string>>({})
@@ -167,6 +293,7 @@ export function GameLogSection(props: Props) {
     setRows(null)
     setError(null)
     setSelectedEventId(null)
+    setShowFullBoxScore(false)
     setBoxScores({})
     setBoxScoreErrors({})
   }, [props.kind === 'player' ? props.athleteId : props.teamId])
@@ -296,12 +423,15 @@ export function GameLogSection(props: Props) {
                       </span>
                     </div>
                     {selectedEventId === r.eventId && (
-                      <BoxScorePanel
-                        boxScore={boxScores[r.eventId]}
-                        loading={loadingBoxScoreId === r.eventId}
-                        error={boxScoreErrors[r.eventId]}
-                      />
-                    )}
+            <BoxScorePanel
+              boxScore={boxScores[r.eventId]}
+              loading={loadingBoxScoreId === r.eventId}
+              error={boxScoreErrors[r.eventId]}
+              playerName={props.kind === 'player' ? props.playerName : undefined}
+              showFull={props.kind === 'dst' ? true : showFullBoxScore}
+              onToggleFull={() => setShowFullBoxScore((v) => !v)}
+            />
+          )}
                   </li>
                 ))}
               </ul>
@@ -329,7 +459,7 @@ export function GameLogSection(props: Props) {
                 Points use your current scoring settings
                 {props.kind === 'dst'
                   ? '. Weekly lines = live box score (PA/YA, sacks, INT, FR, TD). Total adds season FF/blocks so it matches season points.'
-                  : '. Loaded on demand from ESPN.'}
+                  : '. Tap a week for this player line. Full Box Score expands the complete game.'}
               </p>
             </>
           )}
