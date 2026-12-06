@@ -1,35 +1,31 @@
-type FocusPlayer = {
-  athleteId: string
-  name?: string
+function namesMatch(boxName: string, focusName: string): boolean {
+  const a = boxName.trim().toLowerCase()
+  const b = focusName.trim().toLowerCase()
+  if (!a || !b) return false
+  if (a === b) return true
+  const aParts = a.replace(/[.'']/g, '').split(/\s+/).filter(Boolean)
+  const bParts = b.replace(/[.'']/g, '').split(/\s+/).filter(Boolean)
+  if (aParts.length && bParts.length && aParts[aParts.length - 1] === bParts[bParts.length - 1]) {
+    if (aParts.length === 1 || bParts.length === 1) return true
+    if (aParts[0][0] === bParts[0][0]) return true
+  }
+  return a.includes(b) || b.includes(a)
 }
 
 type BoxScorePanelProps = {
   boxScore?: GameBoxScore
   loading: boolean
   error?: string
-  focusPlayer?: FocusPlayer
+  playerName?: string
   showFull: boolean
   onToggleFull: () => void
-}
-
-function playerMatches(
-  player: { name: string; athleteId?: string },
-  focus: FocusPlayer
-): boolean {
-  if (player.athleteId && focus.athleteId) {
-    return player.athleteId === focus.athleteId
-  }
-  if (focus.name) {
-    return player.name.toLowerCase() === focus.name.toLowerCase()
-  }
-  return false
 }
 
 function BoxScorePanel({
   boxScore,
   loading,
   error,
-  focusPlayer,
+  playerName,
   showFull,
   onToggleFull,
 }: BoxScorePanelProps) {
@@ -41,11 +37,13 @@ function BoxScorePanel({
   }
   if (!boxScore) return null
 
-  const focusedSections = focusPlayer
+  const playerOnly = Boolean(playerName) && !showFull
+
+  const focusedSections = playerName
     ? boxScore.playerGroups.flatMap((group) =>
         group.sections
           .map((section) => {
-            const players = section.players.filter((p) => playerMatches(p, focusPlayer))
+            const players = section.players.filter((p) => namesMatch(p.name, playerName))
             if (!players.length) return null
             return {
               teamName: group.teamName,
@@ -58,16 +56,12 @@ function BoxScorePanel({
       )
     : []
 
-  const showPlayerOnly = Boolean(focusPlayer) && !showFull
-
   return (
     <div className="col-span-3 border-t border-slate-800 bg-slate-950/50 px-3 py-3">
-      {showPlayerOnly ? (
+      {playerOnly ? (
         <>
           <div className="mb-2 flex items-center justify-between gap-2">
-            <h4 className="text-xs font-semibold text-slate-200">
-              {focusPlayer?.name || 'Player'} · this game
-            </h4>
+            <h4 className="text-xs font-semibold text-slate-200">{playerName} · this game</h4>
             <button
               type="button"
               onClick={(e) => {
@@ -81,7 +75,7 @@ function BoxScorePanel({
           </div>
           {focusedSections.length === 0 ? (
             <p className="text-center text-sm text-slate-500 py-2">
-              No individual line found for this player in the box score
+              No line found for {playerName} in this box score
             </p>
           ) : (
             focusedSections.map((section, idx) => (
@@ -94,10 +88,10 @@ function BoxScorePanel({
                   <table className="w-full min-w-max text-[11px]">
                     <thead>
                       <tr className="text-slate-500">
-                        <th className="text-left font-medium pr-3 py-0.5">Player</th>
-                        {section.headers.map((h) => (
-                          <th key={h} className="text-right font-medium px-1.5 py-0.5">
-                            {h}
+                        <th className="pr-3 text-left font-normal">Player</th>
+                        {section.headers.map((header, hIdx) => (
+                          <th key={`${header}-${hIdx}`} className="px-1 text-right font-normal">
+                            {header}
                           </th>
                         ))}
                       </tr>
@@ -107,7 +101,7 @@ function BoxScorePanel({
                         <tr key={`${player.name}-${playerIdx}`} className="text-slate-200">
                           <td className="pr-3 py-0.5 font-medium">{player.name}</td>
                           {player.stats.map((stat, sIdx) => (
-                            <td key={sIdx} className="text-right tabular-nums px-1.5 py-0.5">
+                            <td key={sIdx} className="px-1 py-0.5 text-right tabular-nums">
                               {stat}
                             </td>
                           ))}
@@ -122,7 +116,7 @@ function BoxScorePanel({
         </>
       ) : (
         <>
-          {focusPlayer && (
+          {playerName && (
             <div className="mb-3 flex items-center justify-between gap-2">
               <h4 className="text-xs font-semibold text-slate-200">Full box score</h4>
               <button
@@ -137,7 +131,6 @@ function BoxScorePanel({
               </button>
             </div>
           )}
-
           {boxScore.teams.length > 0 && (
             <div className="grid grid-cols-2 gap-3">
               {boxScore.teams.map((team, idx) => (
@@ -170,29 +163,26 @@ function BoxScorePanel({
                     <table className="w-full min-w-max text-[11px]">
                       <thead>
                         <tr className="text-slate-500">
-                          <th className="text-left font-medium pr-3 py-0.5">Player</th>
-                          {section.headers.map((h) => (
-                            <th key={h} className="text-right font-medium px-1.5 py-0.5">
-                              {h}
+                          <th className="pr-3 text-left font-normal">Player</th>
+                          {section.headers.map((header, idx) => (
+                            <th key={`${header}-${idx}`} className="px-1 text-right font-normal">
+                              {header}
                             </th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {section.players.map((player, playerIdx) => {
-                          const isFocus =
-                            focusPlayer != null && playerMatches(player, focusPlayer)
+                          const highlight =
+                            playerName != null && namesMatch(player.name, playerName)
                           return (
                             <tr
                               key={`${player.name}-${playerIdx}`}
-                              className={isFocus ? 'text-emerald-300' : 'text-slate-300'}
+                              className={highlight ? 'text-emerald-300' : 'text-slate-300'}
                             >
                               <td className="pr-3 py-0.5">{player.name}</td>
                               {player.stats.map((stat, idx) => (
-                                <td
-                                  key={idx}
-                                  className="text-right tabular-nums px-1.5 py-0.5"
-                                >
+                                <td key={idx} className="px-1 py-0.5 text-right tabular-nums">
                                   {stat}
                                 </td>
                               ))}
