@@ -1,0 +1,30 @@
+name: Apply player line UX
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply
+        run: python3 scripts/apply_player_line_ux.py
+      - name: Commit and deploy
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execSync } = require('child_process')
+            execSync('git config user.name "github-actions[bot]"')
+            execSync('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"')
+            execSync('git add src/components/GameLogSection.tsx src/features/PlayerDetail.tsx')
+            try { execSync('git rm -f .github/workflows/run-apply-player-line.yml scripts/apply_player_line_ux.py .github/workflows/patch-player-line-ux.yml') } catch (e) {}
+            execSync('git commit -m "Game log: player line on click; Full Box Score expands full game"')
+            execSync('git push origin HEAD:main')
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              ref: 'main',
+            })
