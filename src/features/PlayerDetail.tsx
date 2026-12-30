@@ -164,6 +164,37 @@ function buildStatRows(player: Player, games: number): StatRowDef[] {
   return rows
 }
 
+/** QBs eligible for detail-page stat ranks: primary starter per team, or >=33% of team games. */
+function qbEligibleForStatRank(p: Player, teamQbs: Player[]): boolean {
+  const s = (p.stats || {}) as Record<string, number | undefined>
+  const f = p.fantasy
+  const gp = Math.max(0, s.gamesPlayed || f?.gamesPlayed || f?.games || 0)
+  const teamGames = Math.max(
+    1,
+    s.teamGamesPlayed || f?.teamGamesPlayed || gp || 1
+  )
+  if (gp / teamGames >= 1 / 3) return true
+
+  // One primary per team: most games started, then most games played
+  const score = (q: Player) => {
+    const qs = (q.stats || {}) as Record<string, number | undefined>
+    const qf = q.fantasy
+    const gs = qs.gamesStarted || 0
+    const qgp = qs.gamesPlayed || qf?.gamesPlayed || qf?.games || 0
+    return gs * 1000 + qgp
+  }
+  let best = teamQbs[0]
+  let bestScore = -1
+  for (const q of teamQbs) {
+    const sc = score(q)
+    if (sc > bestScore) {
+      bestScore = sc
+      best = q
+    }
+  }
+  return best?.id === p.id
+}
+
 function peerStatsForRank(p: Player): Record<string, number | undefined> {
   const s = p.stats as Record<string, number | undefined>
   const out: Record<string, number | undefined> = { ...s }
@@ -188,12 +219,29 @@ export default function PlayerDetail() {
 
   const peers = useMemo(() => {
     if (!data || !player) return []
-    return data.players.filter((p) => p.position === player.position)
+    const samePos = data.players.filter((p) => p.position === player.position)
+    if (player.position !== 'QB') return samePos
+
+    const byTeam = new Map<string, Player[]>()
+    for (const p of samePos) {
+      const team = p.team || 'FA'
+      const list = byTeam.get(team)
+      if (list) list.push(p)
+      else byTeam.set(team, [p])
+    }
+    return samePos.filter((p) =>
+      qbEligibleForStatRank(p, byTeam.get(p.team || 'FA') || [p])
+    )
   }, [data, player])
 
   const rpsRankMap = useMemo(() => {
-    return rankByField(peers, (p) => p.rps)
-  }, [peers])
+    if (!player) return rankByField(peers, (p) => p.rps)
+    const pool =
+      player.position === 'QB' && !peers.some((p) => p.id === player.id)
+        ? [...peers, player]
+        : peers
+    return rankByField(pool, (p) => p.rps)
+  }, [peers, player])
 
   const matchup = useMemo(
     () => resolveNextMatchup(data, player?.team),
@@ -408,7 +456,10 @@ export default function PlayerDetail() {
 
       <h2 className="text-lg font-semibold mb-2">Season stats</h2>
       <p className="text-[11px] text-slate-500 mb-3">
-        Season totals, per-game averages, and rank among {posPool} {player.position}s
+        Season totals, per-game averages, and rank among {posPool}{' '}
+        {player.position === 'QB'
+          ? 'qualifying QBs (primary starter per team, or ≥33% of team games)'
+          : `${player.position}s`}
       </p>
 
       <div className="rounded-xl border border-slate-800 overflow-hidden mb-4">
@@ -452,8 +503,11 @@ export default function PlayerDetail() {
       </div>
 
       <p className="mt-4 text-xs text-slate-500 leading-relaxed">
-        <strong className="text-slate-400">Stat rank</strong> is among {player.position}s in the
-        current data lake (#1 = best). Lower is better for turnovers / points & yards allowed.
+        <strong className="text-slate-400">Stat rank</strong> is among{' '}
+        {player.position === 'QB'
+          ? 'qualifying QBs (one primary starter per team, plus any QB with ≥33% of team games)'
+          : `${player.position}s`}{' '}
+        in the current data lake (#1 = best). Lower is better for turnovers / points & yards allowed.
         <strong className="text-slate-400"> RPS</strong> uses per-game rates with position weights;
         fantasy grades use your league scoring settings.
       </p>
