@@ -1,0 +1,43 @@
+name: Cleanup temp workflows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Remove broken one-off workflows
+        run: |
+          rm -f .github/workflows/depth-volume-projections.yml
+          rm -f .github/workflows/patch-player-line-ux.yml
+          rm -f .github/workflows/rank-threshold.yml
+          rm -f .github/workflows/depth-volume-fix.yml
+          rm -f .github/workflows/cleanup-temp-workflows.yml
+          rm -f scripts/depth_block.ts
+          rm -f scripts/patch_rank_threshold.py
+          rm -f scripts/_pd_a.txt
+          rm -f scripts/_mp_b64_0.txt scripts/_mp_b64_1.txt scripts/_mp_b64_2.txt scripts/_mp_b64_3.txt
+          ls -la .github/workflows/
+
+      - name: Commit cleanup
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execSync } = require('child_process')
+            execSync('git config user.name "github-actions[bot]"')
+            execSync('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"')
+            execSync('git add -A')
+            const status = execSync('git status --porcelain').toString()
+            if (!status.trim()) {
+              console.log('nothing to commit')
+              return
+            }
+            execSync('git commit -m "ci: remove leftover one-off patch workflows that fail on push"')
+            execSync('git push origin HEAD:main')
