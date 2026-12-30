@@ -481,7 +481,8 @@ function depthOverridesByPlayer(
   }
 
   for (const [, group] of groups) {
-    const sources: { p: Player; share: number; vol: VolumeRates; label: string }[] = []
+    const sources: { p: Player; share: number; vol: VolumeRates; label: string; units: number }[] =
+      []
     for (const p of group) {
       const share = releasedWorkloadShare(p.fantasy?.injuryStatus)
       if (share <= 0) continue
@@ -492,16 +493,21 @@ function depthOverridesByPlayer(
         p,
         share,
         vol,
+        units,
         label: `${p.name.split(' ').pop() || p.name} ${normStatus(p.fantasy?.injuryStatus)}`,
       })
     }
     if (!sources.length) continue
 
-    let releasedVol = sources[0].vol
-    for (let i = 1; i < sources.length; i++) releasedVol = addVolume(releasedVol, sources[i].vol)
-    const primarySource = [...sources].sort(
-      (a, b) => touchWorkload(b.p) * b.share - touchWorkload(a.p) * a.share
-    )[0]
+    // Only the primary starter being replaced — do NOT sum every inactive
+    // teammate's season rates (that double/triple-counted volume for backups).
+    const primarySource = [...sources].sort((a, b) => b.units - a.units)[0]
+    let releasedVol = primarySource.vol
+
+    // QB full-game attempt ceiling (prevents absurd inherited pass volume)
+    if (group[0]?.position === 'QB' && releasedVol.passAtt > 38) {
+      releasedVol = scaleVolume(releasedVol, 38 / releasedVol.passAtt)
+    }
 
     const recipients = group.filter((p) => {
       if (!isRosterCandidate(p.fantasy?.injuryStatus)) return false
@@ -509,16 +515,20 @@ function depthOverridesByPlayer(
     })
     if (!recipients.length) continue
 
-    const weights = recipients.map((p) => Math.max(touchWorkload(p), 0.35))
+    // Prefer established backups; still give true handcuffs a floor share
+    const weights = recipients.map((p) => Math.max(touchWorkload(p), 0.5))
     const wSum = weights.reduce((a, b) => a + b, 0) || 1
-    const srcNote =
-      sources.length <= 2
-        ? sources.map((s) => s.label).join(', ')
-        : `${sources.slice(0, 2).map((s) => s.label).join(', ')} +${sources.length - 2}`
+    const srcNote = primarySource.label
+
+    const starterExpected =
+      typeof primarySource.p.fantasy?.projectedPts === 'number' &&
+      primarySource.p.fantasy.projectedPts > 0
+        ? primarySource.p.fantasy.projectedPts
+        : primarySource.p.fantasy?.avgPts || 0
 
     recipients.forEach((p, i) => {
       const alloc = weights[i] / wSum
-      const inherited = scaleVolume(releasedVol, alloc)
+      let inherited = scaleVolume(releasedVol, alloc)
       const hasVolume =
         inherited.passAtt > 0.5 ||
         inherited.carries > 0.5 ||
@@ -531,18 +541,18 @@ function depthOverridesByPlayer(
       const inj = injuryFactor(f.injuryStatus)
       if (inj === 0) return
 
+      // Soft ceiling: backup should not exceed ~90% of the starter they replace
+      const posCapMult = p.position === 'QB' ? 0.9 : 0.95
+      const depthCap =
+        starterExpected > 0 ? Math.round(starterExpected * posCapMult * alloc * inj * 10) / 10 : 0
+
       if (!hasOwnEfficiencySample(p)) {
-        const base =
-          typeof primarySource.p.fantasy?.projectedPts === 'number' &&
-          primarySource.p.fantasy.projectedPts > 0
-            ? primarySource.p.fantasy.projectedPts
-            : primarySource.p.fantasy?.avgPts || 0
-        if (base <= 0) return
-        const projectedPts = Math.round(base * 0.75 * alloc * inj * 10) / 10
+        if (starterExpected <= 0) return
+        const projectedPts = Math.round(starterExpected * 0.75 * alloc * inj * 10) / 10
         if (projectedPts <= 0.1) return
         out.set(p.id, {
           projectedPts,
-          note: `depth: ${srcNote} (no sample -> starter proj -25%)`,
+          note: `depth: ${srcNote} (no sample → starter proj −25%)`,
         })
         return
       }
@@ -567,6 +577,10 @@ function depthOverridesByPlayer(
 
       let pts = scoreSkillRates(adj, p.position, settings) * inj
       pts = Math.round(pts * 10) / 10
+
+      // Cap runaway efficiency×volume (e.g. backup TD rate on full starter attempts)
+      if (depthCap > 0 && pts > depthCap) pts = depthCap
+
       const own = f.projectedPts || 0
       if (pts < own) pts = own
 
@@ -584,7 +598,6 @@ function depthOverridesByPlayer(
 
   return out
 }
-
 
 /** Recompute projectedPts for all players and DST from matchup rates + depth. */
 export function applyMatchupProjections(lake: DataLake, settings: ScoringSettings): DataLake {
