@@ -164,28 +164,52 @@ function buildStatRows(player: Player, games: number): StatRowDef[] {
   return rows
 }
 
-/** QBs eligible for detail-page stat ranks: primary starter per team, or >=33% of team games. */
-function qbEligibleForStatRank(p: Player, teamQbs: Player[]): boolean {
+/** Resolve team games played (never fall back to the player's own GP alone). */
+function resolveTeamGames(p: Player, teamMates: Player[]): number {
   const s = (p.stats || {}) as Record<string, number | undefined>
   const f = p.fantasy
-  const gp = Math.max(0, s.gamesPlayed || f?.gamesPlayed || f?.games || 0)
-  const teamGames = Math.max(
-    1,
-    s.teamGamesPlayed || f?.teamGamesPlayed || gp || 1
-  )
-  if (gp / teamGames >= 1 / 3) return true
+  const own = s.teamGamesPlayed || f?.teamGamesPlayed || 0
+  if (own > 0) return own
+  let maxTg = 0
+  for (const m of teamMates) {
+    const ms = (m.stats || {}) as Record<string, number | undefined>
+    const mf = m.fantasy
+    const tg = ms.teamGamesPlayed || mf?.teamGamesPlayed || 0
+    const gp = ms.gamesPlayed || mf?.gamesPlayed || mf?.games || 0
+    if (tg > maxTg) maxTg = tg
+    if (gp > maxTg) maxTg = gp
+  }
+  return Math.max(1, maxTg)
+}
 
-  // One primary per team: most games started, then most games played
+function gamesPlayedOf(p: Player): number {
+  const s = (p.stats || {}) as Record<string, number | undefined>
+  const f = p.fantasy
+  return Math.max(0, s.gamesPlayed || f?.gamesPlayed || f?.games || 0)
+}
+
+/**
+ * Detail-page stat-rank eligibility:
+ * - QB: primary per team (most GS, then GP) OR >=33% of team games
+ * - Other positions: >=33% of team games only
+ */
+function eligibleForStatRank(p: Player, samePos: Player[]): boolean {
+  const team = p.team || 'FA'
+  const teamMates = samePos.filter((x) => (x.team || 'FA') === team)
+  const gp = gamesPlayedOf(p)
+  const teamGames = resolveTeamGames(p, teamMates.length ? teamMates : [p])
+  if (teamGames > 0 && gp / teamGames >= 1 / 3) return true
+
+  if (p.position !== 'QB') return false
+
   const score = (q: Player) => {
     const qs = (q.stats || {}) as Record<string, number | undefined>
-    const qf = q.fantasy
     const gs = qs.gamesStarted || 0
-    const qgp = qs.gamesPlayed || qf?.gamesPlayed || qf?.games || 0
-    return gs * 1000 + qgp
+    return gs * 1000 + gamesPlayedOf(q)
   }
-  let best = teamQbs[0]
+  let best = teamMates[0] || p
   let bestScore = -1
-  for (const q of teamQbs) {
+  for (const q of teamMates) {
     const sc = score(q)
     if (sc > bestScore) {
       bestScore = sc
@@ -217,31 +241,24 @@ export default function PlayerDetail() {
 
   const player = data?.players.find((p) => p.id === id)
 
-  const peers = useMemo(() => {
+  const samePosPlayers = useMemo(() => {
     if (!data || !player) return []
-    const samePos = data.players.filter((p) => p.position === player.position)
-    if (player.position !== 'QB') return samePos
-
-    const byTeam = new Map<string, Player[]>()
-    for (const p of samePos) {
-      const team = p.team || 'FA'
-      const list = byTeam.get(team)
-      if (list) list.push(p)
-      else byTeam.set(team, [p])
-    }
-    return samePos.filter((p) =>
-      qbEligibleForStatRank(p, byTeam.get(p.team || 'FA') || [p])
-    )
+    return data.players.filter((p) => p.position === player.position)
   }, [data, player])
 
+  const peers = useMemo(() => {
+    return samePosPlayers.filter((p) => eligibleForStatRank(p, samePosPlayers))
+  }, [samePosPlayers])
+
+  const playerRankEligible = useMemo(() => {
+    if (!player) return false
+    return eligibleForStatRank(player, samePosPlayers)
+  }, [player, samePosPlayers])
+
+
   const rpsRankMap = useMemo(() => {
-    if (!player) return rankByField(peers, (p) => p.rps)
-    const pool =
-      player.position === 'QB' && !peers.some((p) => p.id === player.id)
-        ? [...peers, player]
-        : peers
-    return rankByField(pool, (p) => p.rps)
-  }, [peers, player])
+    return rankByField(peers, (p) => p.rps)
+  }, [peers])
 
   const matchup = useMemo(
     () => resolveNextMatchup(data, player?.team),
@@ -268,7 +285,9 @@ export default function PlayerDetail() {
   const teamGames = s.teamGamesPlayed || f?.teamGamesPlayed
   const baseRows = buildStatRows(player, gamesPlayed)
   const peerPayload = peers.map((p) => ({ stats: peerStatsForRank(p) }))
-  const rankedRows = withStatRanks(baseRows, peerPayload, peers.length)
+  const rankedRows = playerRankEligible
+    ? withStatRanks(baseRows, peerPayload, peers.length)
+    : baseRows.map((row) => ({ ...row, rank: undefined, of: undefined }))
 
   const posRank = player.rankPos
   const valueRank = player.rankValue ?? player.rankOverall
@@ -456,10 +475,11 @@ export default function PlayerDetail() {
 
       <h2 className="text-lg font-semibold mb-2">Season stats</h2>
       <p className="text-[11px] text-slate-500 mb-3">
-        Season totals, per-game averages, and rank among {posPool}{' '}
-        {player.position === 'QB'
-          ? 'qualifying QBs (primary starter per team, or ≥33% of team games)'
-          : `${player.position}s`}
+        Season totals, per-game averages, and rank among {posPool} qualifying{' '}
+        {player.position}s
+        {!playerRankEligible && (
+          <span className="text-amber-500/90"> · this player is below the rank threshold (*N/A)</span>
+        )}
       </p>
 
       <div className="rounded-xl border border-slate-800 overflow-hidden mb-4">
@@ -495,7 +515,7 @@ export default function PlayerDetail() {
                       : 'text-slate-400'
                 }`}
               >
-                {row.rank != null ? `#${row.rank}` : '—'}
+                {row.noRank ? '—' : row.rank != null ? `#${row.rank}` : '*N/A'}
               </span>
             </li>
           ))}
@@ -503,11 +523,13 @@ export default function PlayerDetail() {
       </div>
 
       <p className="mt-4 text-xs text-slate-500 leading-relaxed">
-        <strong className="text-slate-400">Stat rank</strong> is among{' '}
-        {player.position === 'QB'
-          ? 'qualifying QBs (one primary starter per team, plus any QB with ≥33% of team games)'
-          : `${player.position}s`}{' '}
-        in the current data lake (#1 = best). Lower is better for turnovers / points & yards allowed.
+        <strong className="text-slate-400">Stat rank</strong> only includes players who meet the
+        playing-time threshold: <strong className="text-slate-400">QBs</strong> — one primary
+        starter per team (most starts, then games played), or any QB with ≥33% of team games;{' '}
+        <strong className="text-slate-400">other positions</strong> — ≥33% of team games. Players
+        below the threshold show <strong className="text-slate-400">*N/A</strong>. Pool size for
+        this page: {posPool} {player.position}s. #1 = best; lower is better for turnovers / points
+        & yards allowed.
         <strong className="text-slate-400"> RPS</strong> uses per-game rates with position weights;
         fantasy grades use your league scoring settings.
       </p>
