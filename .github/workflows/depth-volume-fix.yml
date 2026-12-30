@@ -9,5 +9,91 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: note
-        run: echo use local file
+      - name: Patch matchupProjection
+        run: |
+          python3 << 'PY'
+          import re
+          from pathlib import Path
+          path = Path('src/lib/matchupProjection.ts')
+          t = path.read_text()
+          if 'depthOverridesByPlayer' in t and 'applyEfficiencyToVolume' in t:
+              print('already patched')
+              raise SystemExit(0)
+          block = Path('scripts/depth_block.ts').read_text()
+          t = t.replace(
+              " *   When a higher player is not expected to play, redistribute their\n"
+              " *   expected weekly touches to available teammates, weighted by each\n"
+              " *   teammate's current touch share. Boost = (own + extra) / own touches.\n",
+              " *   When a higher player is limited/out, teammates inherit that player's\n"
+              " *   pass/touch/target volume. Efficiency from the backup; no sample uses\n"
+              " *   starter projection minus 25%. No projection multipliers.\n",
+              1,
+          )
+          m = re.search(
+              r"type DepthBoost[\s\S]*?function depthBoostsByPlayer[\s\S]*?\n}\n\n/\*\* Recompute",
+              t,
+          )
+          if not m:
+              raise SystemExit('depth block not found')
+          t = t[:m.start()] + block + "\n\n/** Recompute" + t[m.end():]
+          m2 = re.search(
+              r"  // Second pass: boost available players[\s\S]*?\n  }\n\n  const nextDefenses",
+              t,
+          )
+          if not m2:
+              raise SystemExit('second pass not found')
+          new_pass = (
+              "  // Depth input: out players carry full-health expectation for -25% fallback\n"
+              "  const depthInput = players.map((p) => {\n"
+              "    const f = p.fantasy\n"
+              "    if (!f || injuryFactor(f.injuryStatus) !== 0) return p\n"
+              "    const oppAbbr = f.opponent\n"
+              "    const oppDst = oppAbbr && oppAbbr !== 'BYE' ? dstByAbbr.get(oppAbbr) : undefined\n"
+              "    const fake = { ...p, fantasy: { ...f, injuryStatus: 'Active' as const } }\n"
+              "    const { projectedPts } = projectPlayer(fake, oppDst, dstLeague, settings)\n"
+              "    return { ...p, fantasy: { ...f, projectedPts } }\n"
+              "  })\n"
+              "\n"
+              "  const depth = depthOverridesByPlayer(depthInput, settings, dstByAbbr, dstLeague)\n"
+              "  if (depth.size) {\n"
+              "    players = players.map((p) => {\n"
+              "      const over = depth.get(p.id)\n"
+              "      const f = p.fantasy\n"
+              "      if (!over || !f) return p\n"
+              "      if (injuryFactor(f.injuryStatus) === 0) return p\n"
+              "      return {\n"
+              "        ...p,\n"
+              "        fantasy: {\n"
+              "          ...f,\n"
+              "          projectedPts: over.projectedPts,\n"
+              "          matchupNote: [f.matchupNote, over.note].filter(Boolean).join(' · '),\n"
+              "        },\n"
+              "      }\n"
+              "    })\n"
+              "  }\n"
+          )
+          t = t[:m2.start()] + new_pass + "\n  const nextDefenses" + t[m2.end():]
+          path.write_text(t)
+          text = path.read_text()
+          assert 'depthOverridesByPlayer' in text
+          assert 'depthBoostsByPlayer' not in text
+          print('patched', path.stat().st_size)
+          PY
+      - name: Commit and deploy
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execSync } = require('child_process')
+            execSync('git config user.name "github-actions[bot]"')
+            execSync('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"')
+            execSync('git add src/lib/matchupProjection.ts')
+            try { execSync('git rm -f .github/workflows/depth-volume-fix.yml') } catch (e) {}
+            try { execSync('git rm -f scripts/depth_block.ts scripts/_mp_b64_0.txt scripts/_mp_b64_1.txt scripts/_mp_b64_2.txt scripts/_mp_b64_3.txt') } catch (e) {}
+            execSync('git commit -m "Projections: inherit starter volume with backup efficiency (no multiplier)"')
+            execSync('git push origin HEAD:main')
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              ref: 'main',
+            })
